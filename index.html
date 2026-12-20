@@ -1,0 +1,80 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>POS</title><style id="ps"></style>
+<style>
+*{box-sizing:border-box}body{font:15px system-ui,sans-serif;margin:0;background:#f3f5f8;color:#1d2433}
+header{background:#14365d;color:#fff;padding:10px 16px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px}header a{color:#fff;margin-left:10px}
+#st{padding:3px 10px;border-radius:12px;font-size:13px}.on{background:#1f9d55}.off{background:#d97706}
+main{display:grid;grid-template-columns:1fr 360px;gap:12px;padding:12px}@media(max-width:800px){main{grid-template-columns:1fr}}
+.card{background:#fff;border-radius:8px;padding:12px;box-shadow:0 1px 3px #0002}
+input,select,button{font:inherit;padding:8px;border:1px solid #bbc;border-radius:6px}button{background:#14365d;color:#fff;border:0;cursor:pointer}
+#login{max-width:320px;margin:60px auto;display:grid;gap:8px}.items button{margin:3px;background:#e8eef7;color:#14365d;text-align:left}
+table{width:100%;border-collapse:collapse}td{padding:4px 2px;border-bottom:1px solid #eee}#rcpt{display:none}
+@media print{body>*:not(#rcpt){display:none!important}#rcpt{display:block!important;font:12px/1.35 monospace;word-break:break-word;padding:2mm;color:#000}}
+</style></head><body>
+<div id="login" class="card"><h2>Sign in</h2><input id="u" placeholder="Username"><input id="p" type="password" placeholder="Password"><button onclick="login()">Login</button><div id="err" style="color:#b00"></div></div>
+<div id="app" style="display:none"><header><span><b id="who"></b> <a href="shift.html">Shift</a> <a id="adm" href="admin.html" style="display:none">Admin</a></span><span><span id="pend"></span> <span id="st"></span> <button id="dr" onclick="connDrawer()">Connect drawer</button> <button onclick="reprint()">Reprint last</button> <button onclick="sync()">Sync now</button> <button onclick="logout()">Logout</button></span></header>
+<main><div class="card"><input id="q" placeholder="Search name, SKU or scan barcode + Enter" style="width:100%" oninput="render()" onkeydown="if(event.key==='Enter')scan()"><div class="items" id="items"></div></div>
+<div class="card"><h3>Cart</h3><table id="cart"></table>
+<p><input id="cq" placeholder="Customer phone/name" style="width:170px"> <button onclick="findCust()">Find</button> <span id="cn"></span></p>
+<p>Discount <input id="disc" type="number" min="0" value="0" style="width:90px" oninput="totals()"></p><p id="rpw" style="display:none">Redeem points <input id="rp" type="number" min="0" value="0" style="width:80px" oninput="totals()"></p>
+<p>Total: <b id="tot">0.00</b></p><select id="meth" onchange="hubShow()"></select> <input id="ref" placeholder="Reference" style="width:120px"><br><div id="hub" style="display:none;margin-top:6px"><input id="hph" placeholder="MoMo number" style="width:130px"> <select id="hch"></select><div id="hst" style="color:#14365d;font-size:13px"></div></div>
+<input id="paid" type="number" placeholder="Amount paid" style="width:130px;margin-top:6px" oninput="totals()"> Change: <b id="chg">0.00</b><br><br><button id="cb" onclick="checkout()" style="width:100%">Complete sale</button></div></main></div>
+<div id="rcpt"></div>
+<script>
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),$=id=>document.getElementById(id);
+let prods=[],cart=[],cust=null,drw=null,HUB={enabled:false,channels:{}},CUR='GHS',who='',role='',branchName='',S={currency:'GHS',payment_methods:'cash',receipt_width:'80',business_name:''};
+const LBL={cash:'Cash',momo:'Mobile Money',card:'Card',bank:'Bank transfer',other:'Other'};
+const ls=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},sv=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}};
+async function api(a,body){const r=await fetch('api.php?a='+a,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body||{})});if(r.status===401&&a!=='login'){location.reload()}const j=await r.json();if(!r.ok)throw new Error(j.error||'Error');return j}
+async function login(){try{const r=await api('login',{username:$('u').value,password:$('p').value});who=r.name||'';role=r.role;branchName=r.branch||'';S={...S,...await api('settings_public')};CUR=S.currency||'GHS';
+ $('meth').innerHTML=S.payment_methods.split(',').map(m=>`<option value="${m}">${LBL[m]||m}</option>`).join('');if(!navigator.serial||S.open_drawer!=='1')$('dr').style.display='none';
+ try{HUB=await api('hubtel_info')}catch{}$('hch').innerHTML=Object.entries(HUB.channels||{}).map(([k,v])=>`<option value="${k}">${esc(v)}</option>`).join('');hubShow();$('who').textContent=who+' ('+r.role+')';$('login').style.display='none';$('app').style.display='block';$('adm').style.display=r.role==='Cashier'?'none':'inline';await loadProds();sync()}catch(e){$('err').textContent=e.message}}
+async function logout(){try{await api('logout')}catch{}location.reload()}
+async function loadProds(){try{prods=await api('products');sv('prods',prods)}catch{prods=ls('prods',[])}render()}
+function render(){const q=$('q').value.toLowerCase();$('items').innerHTML=prods.filter(p=>!q||[p.name,p.sku,p.barcode].some(x=>(x||'').toLowerCase().includes(q))).map(p=>`<button onclick="add(${p.id})">${esc(p.name)}<br>${CUR} ${(+p.price).toFixed(2)} · stock ${p.qty}</button>`).join('')}
+function scan(){const q=$('q').value.trim(),p=prods.find(x=>x.barcode===q||x.sku===q);if(p){add(p.id);$('q').value='';render()}}
+function add(id){const l=cart.find(c=>c.id===id);l?l.qty++:cart.push({id,qty:1,pct:0});draw()}
+function chg(id,d){const l=cart.find(c=>c.id===id);l.qty+=d;cart=cart.filter(c=>c.qty>0);draw()}
+const P=id=>prods.find(p=>p.id===id);
+function calc(){let s=0,t=0;cart.forEach(c=>{const p=P(c.id),l=p.price*c.qty*(1-c.pct/100);s+=l;t+=l*p.tax_rate/100});
+ const cap=role==='Cashier'?(+S.max_cashier_discount||0):100,d=Math.min(+$('disc').value||0,s,s*cap/100),pv=+S.points_value||0;
+ let pr=0;if(cust&&pv>0)pr=Math.max(0,Math.min(Math.floor(+$('rp').value||0),+cust.loyalty_points,Math.floor((s-d)/pv+1e-9)));
+ return{s,t,d,pr,pd:pr*pv,total:s-d-pr*pv+t}}
+const maxPct=()=>role==='Cashier'?(+S.max_cashier_discount||0):100;
+function setPct(id,v){const l=cart.find(c=>c.id===id);l.pct=Math.max(0,Math.min(+v||0,maxPct()));draw()}
+function showRp(){$('rpw').style.display=(cust&&+S.points_value>0)?'block':'none';$('rp').value=0;totals()}
+function draw(){$('cart').innerHTML=cart.map(c=>`<tr><td>${esc(P(c.id).name)}<br><small>Disc % <input type="number" min="0" max="${maxPct()}" value="${c.pct}" style="width:55px;padding:2px" onchange="setPct(${c.id},this.value)"></small></td><td><button onclick="chg(${c.id},-1)">-</button> ${c.qty} <button onclick="chg(${c.id},1)">+</button></td><td>${(P(c.id).price*c.qty*(1-c.pct/100)).toFixed(2)}</td></tr>`).join('');totals()}
+function totals(){const c=calc(),t=Math.round(c.total*100)/100;$('tot').textContent=t.toFixed(2);$('chg').textContent=Math.max(0,(+$('paid').value||0)-t).toFixed(2)}
+async function findCust(){const q=$('cq').value.trim();if(!q)return;try{let r=await api('customers',{q});
+ if(!r.length){if(!confirm('No customer found. Add "'+q+'" as a new customer?'))return;const name=prompt('Customer name');if(!name)return;const n=await api('customer_save',{name,phone:q});r=[{id:n.id,name,phone:q,loyalty_points:0,balance_owed:0}]}
+ cust=r[0];showRp();$('cn').innerHTML=`<b>${esc(cust.name)}</b> · pts ${cust.loyalty_points}${+cust.balance_owed>0?' · owes '+(+cust.balance_owed).toFixed(2):''} <a href="#" onclick="cust=null;$('cn').textContent='';showRp();return false">✕</a>`}catch(e){alert(e.message||'Customer lookup needs a connection')}}
+function hubShow(){$('hub').style.display=(HUB.enabled&&$('meth').value==='momo')?'block':'none'}
+async function hubtelCollect(amt){const phone=$('hph').value.trim();if(!phone){alert("Enter the customer's Mobile Money number");return null}
+ let r;try{r=await api('hubtel_charge',{amount:amt,phone,channel:$('hch').value,name:cust?cust.name:''})}catch(e){alert(e.message);return null}
+ $('hst').textContent='Prompt sent. Ask the customer to approve on their phone…';
+ for(let i=0;i<60;i++){await new Promise(z=>setTimeout(z,3000));let s;try{s=await api('hubtel_status',{reference:r.reference})}catch{continue}
+  if(s.status==='paid'){$('hst').textContent='';return r.reference}
+  if(s.status==='failed'){$('hst').textContent='';alert('Payment not completed: '+(s.message||'declined or cancelled'));return null}}
+ $('hst').textContent='';alert('No answer yet. Reference '+r.reference+'. Check Admin → Hubtel before trying again so the customer is not charged twice.');return null}
+async function checkout(){if(!cart.length)return alert('Cart is empty');const c=calc(),tot=Math.round(c.total*100)/100,m=$('meth').value;let paid=+$('paid').value||0,ref=$('ref').value.trim()||null;
+ const viaHubtel=m==='momo'&&HUB.enabled&&!ref;if(viaHubtel&&(paid<=0||paid>tot)){paid=tot;$('paid').value=tot}
+ if(paid+0.001<tot&&!cust)return alert('Partial or credit sales need a customer. Use Find first.');
+ if(viaHubtel){if(!navigator.onLine)return alert('Mobile Money through Hubtel needs an internet connection. Use another payment method.');
+  $('cb').disabled=true;ref=await hubtelCollect(Math.min(paid,tot));$('cb').disabled=false;if(!ref)return}
+ const pay=Math.min(paid,tot),sale={uuid:crypto.randomUUID(),sold_at:new Date().toISOString(),discount:c.d,points_redeemed:c.pr,customer_id:cust?cust.id:null,items:cart.map(x=>({product_id:x.id,qty:x.qty,disc_pct:x.pct})),payments:pay>0?[{method:m,amount:pay,reference:ref}]:[]};
+ const q=ls('queue',[]);q.push(sale);sv('queue',q);cart.forEach(x=>{P(x.id).qty-=x.qty});sv('prods',prods);
+ receipt(sale,c,tot,paid,m);if(m==='cash'&&S.open_drawer==='1')kick();
+ cart=[];cust=null;$('cn').textContent='';showRp();$('cq').value='';$('paid').value='';$('ref').value='';$('hph').value='';$('disc').value=0;draw();render();sync()}
+function receipt(s,c,tot,paid,m){const w=S.receipt_width,W={'58':'48mm','80':'72mm',a4:'180mm'}[w]||'72mm';
+ $('ps').textContent=`@page{margin:${w==='a4'?'10mm':'0'}}#rcpt{width:${W}}`;   // size left to the printer: works on any default printer
+ const L=(a,b)=>`<div style="display:flex;justify-content:space-between;gap:6px"><span>${a}</span><span>${b}</span></div>`;
+ $('rcpt').innerHTML=`<center><b>${esc(S.business_name)}</b><br>${esc(branchName)}<br>${esc(S.business_address||'')}<br>${esc(S.business_phone||'')}</center><hr>${new Date().toLocaleString()}<br>Ref: ${s.uuid.slice(0,8)}<br>Cashier: ${esc(who)}${cust?'<br>Customer: '+esc(cust.name):''}<hr>`+
+ s.items.map(i=>{const p=P(i.product_id);return L(esc(p.name)+' x'+i.qty+(i.disc_pct?' (-'+i.disc_pct+'%)':''),(p.price*i.qty*(1-(i.disc_pct||0)/100)).toFixed(2))}).join('')+'<hr>'+L('Discount'+(c.pr?' (incl. '+c.pr+' pts)':''),(c.d+c.pd).toFixed(2))+L('Tax',c.t.toFixed(2))+'<b>'+L('TOTAL '+esc(CUR),tot.toFixed(2))+'</b>'+
+ L('Paid ('+(LBL[m]||m)+')',Math.min(paid,tot).toFixed(2))+(paid>=tot?L('Change',(paid-tot).toFixed(2)):L('Balance due',(tot-paid).toFixed(2)))+`<hr><center>${esc(S.receipt_footer||'')}</center>`;sv('lastRcpt',{html:$('rcpt').innerHTML,css:$('ps').textContent});print()}
+function reprint(){const r=ls('lastRcpt',null);if(!r)return alert('No receipt to reprint yet');$('ps').textContent=r.css;$('rcpt').innerHTML=r.html;print()}
+async function connDrawer(){try{const p=await navigator.serial.requestPort();await p.open({baudRate:9600});drw=p.writable.getWriter();alert('Drawer connected')}catch{alert('Could not connect the drawer')}}
+async function kick(){try{if(drw)await drw.write(new Uint8Array([27,112,0,25,250]))}catch{}}
+async function sync(){const q=ls('queue',[]);ui(q.length);if(!q.length||!navigator.onLine)return;
+ try{const r=await api('sync_sales',{sales:q});sv('queue',ls('queue',[]).filter(s=>!r.synced.includes(s.uuid)));ui(ls('queue',[]).length);loadProds()}catch{}}
+function ui(n){$('pend').textContent=n?n+' pending sync':'';$('st').textContent=navigator.onLine?'Online':'Offline';$('st').className=navigator.onLine?'on':'off'}
+addEventListener('online',sync);addEventListener('offline',()=>ui(ls('queue',[]).length));setInterval(sync,30000);ui(0);
+</script></body></html>

@@ -1,0 +1,16 @@
+<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Shift</title>
+<style>*{box-sizing:border-box}body{font:15px system-ui,sans-serif;margin:0;background:#f3f5f8;color:#1d2433}header{background:#14365d;padding:10px 16px}header a{color:#fff;text-decoration:none}.card{background:#fff;border-radius:8px;padding:14px;margin:12px;max-width:480px;box-shadow:0 1px 3px #0002}input,select,button{font:inherit;padding:8px;border:1px solid #bbc;border-radius:6px;margin:3px 0}button{background:#14365d;color:#fff;border:0;cursor:pointer}#m{color:#b00;margin:8px 12px}</style></head><body>
+<header><a href="index.html">← POS</a></header><div id="m"></div><div class="card" id="c">Loading…</div>
+<script>
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';'),$=id=>document.getElementById(id);
+async function api(a,b){const r=await fetch('api.php?a='+a,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b||{})});if(r.status===401){location.href='index.html';throw 0}const j=await r.json();if(!r.ok)throw new Error(j.error||'Error');return j}
+const m=t=>$('m').textContent=t||'';
+async function load(){try{const {shift:s}=await api('shift_current');
+ $('c').innerHTML=!s?'<h3>Open shift</h3><input id="oc" type="number" step="0.01" min="0" placeholder="Opening cash in drawer"><br><button onclick="act(\'shift_open\',{opening_cash:$(\'oc\').value})">Open shift</button>':
+ `<h3>Shift open</h3><p>Since ${s.opened_at}<br>Opening cash: ${(+s.opening_cash).toFixed(2)}<br>Expected in drawer now: <b>${(+s.expected).toFixed(2)}</b></p>
+ <h4>Cash in / out</h4><select id="ct"><option value="in">Cash in</option><option value="out">Cash out</option></select><input id="ca" type="number" step="0.01" min="0" placeholder="Amount"><input id="cn" placeholder="Reason"><br><button onclick="act('cash_move',{type:$('ct').value,amount:$('ca').value,note:$('cn').value})">Record</button>
+ <h4>Close shift</h4><input id="cc" type="number" step="0.01" min="0" placeholder="Counted cash"><br><button onclick="close_()">Close shift</button>`}catch(e){if(e)m(e.message)}}
+async function act(a,b){try{await api(a,b);m();load()}catch(e){m(e.message)}}
+async function close_(){try{const r=await api('shift_close',{closing_cash:$('cc').value});$('c').innerHTML=`<h3>Shift closed</h3><p>Expected ${r.expected.toFixed(2)}<br>Counted ${r.counted.toFixed(2)}<br><b>Variance ${r.variance.toFixed(2)}</b></p><button onclick="load()">OK</button>`}catch(e){m(e.message)}}
+load();
+</script></body></html>
